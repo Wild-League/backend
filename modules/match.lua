@@ -17,6 +17,7 @@ local MatchEvents = {
 
 -- Must match tickrate returned from match_init.
 local TICKRATE = 10
+local RENDER_SCALE = 1.2
 
 -- Cached rows from public.card (see ensure_nakama_card_fdw management command).
 local card_def_cache = {}
@@ -111,6 +112,55 @@ local function dist(x1, y1, x2, y2)
 	local dx = x2 - x1
 	local dy = y2 - y1
 	return math.sqrt(dx * dx + dy * dy), dx, dy
+end
+
+local function circle_rect_collision(cx, cy, cr, rx, ry, rw, rh)
+	rw = rw or 2
+	rh = rh or 2
+
+	local circle_distance_x = math.abs(cx - rx - rw / 2)
+	local circle_distance_y = math.abs(cy - ry - rh / 2)
+
+	if circle_distance_x > (rw / 2 + cr) then return false end
+	if circle_distance_y > (rh / 2 + cr) then return false end
+
+	if circle_distance_x <= (rw / 2) then return true end
+	if circle_distance_y <= (rh / 2) then return true end
+
+	local corner_distance_sq = math.pow(circle_distance_x - rw / 2, 2)
+		+ math.pow(circle_distance_y - rh / 2, 2)
+
+	return corner_distance_sq <= math.pow(cr, 2)
+end
+
+local function char_hitbox_dimensions(card)
+	return (card.frame_w or 60) * RENDER_SCALE, (card.frame_h or 60) * RENDER_SCALE
+end
+
+local function char_hitbox_origin(card)
+	local sw, _ = char_hitbox_dimensions(card)
+	if (card.direction or 1) < 0 then
+		return card.x - sw, card.y
+	end
+	return card.x, card.y
+end
+
+local function char_range_center(card)
+	local sw, sh = char_hitbox_dimensions(card)
+	if (card.direction or 1) < 0 then
+		return card.x - sw / 2, card.y + sh / 2
+	end
+	return card.x + sw / 2, card.y + sh / 2
+end
+
+local function enemy_in_attack_range(attacker, target)
+	local self_cx, self_cy = char_range_center(attacker)
+	local rx, ry = char_hitbox_origin(target)
+	local rw, rh = char_hitbox_dimensions(target)
+	return circle_rect_collision(
+		self_cx, self_cy, (attacker.attack_range or 0) / 2,
+		rx, ry, rw, rh
+	)
 end
 
 -- World X is authoritative (left base west, right base east). Clients always use
@@ -329,7 +379,9 @@ local function process_spawn_intent(dispatcher, state, tick, message, data)
 		attack_range = def.attack_range,
 		attack_cooldown_ticks = def.attack_cooldown_ticks,
 		next_attack_tick = tick + def.attack_cooldown_ticks,
-		direction = direction
+		direction = direction,
+		frame_w = def.frame_w,
+		frame_h = def.frame_h
 	}
 
 	state.cards[card_id] = card
@@ -394,11 +446,13 @@ end
 local function get_nearest_enemy_card(state, card)
 	local best = nil
 	local best_d = math.huge
+	local self_cx, self_cy = char_range_center(card)
 
 	for _, entity_id in ipairs(sorted_keys(state.cards)) do
 		local other = state.cards[entity_id]
 		if other.owner_id ~= card.owner_id then
-			local d = dist(card.x, card.y, other.x, other.y)
+			local other_cx, other_cy = char_range_center(other)
+			local d = dist(self_cx, self_cy, other_cx, other_cy)
 			if d < best_d then
 				best_d = d
 				best = other
@@ -434,6 +488,11 @@ local function move_towards(card, tx, ty)
 	local nx = dx / d
 	local ny = dy / d
 	local old_x, old_y = card.x, card.y
+	if dx > 0 then
+		card.direction = -1
+	elseif dx < 0 then
+		card.direction = 1
+	end
 	card.x = clamp(card.x + nx * card.speed, WORLD.min_x, WORLD.max_x)
 	card.y = clamp(card.y + ny * card.speed, WORLD.min_y, WORLD.max_y)
 	return old_x ~= card.x or old_y ~= card.y
@@ -446,9 +505,9 @@ local function simulate(dispatcher, state, tick)
 		local card = state.cards[entity_id]
 		local changed = false
 
-		local enemy_card, enemy_distance = get_nearest_enemy_card(state, card)
+		local enemy_card = get_nearest_enemy_card(state, card)
 		if enemy_card then
-			if enemy_distance <= card.attack_range then
+			if enemy_in_attack_range(card, enemy_card) then
 				local just_entered_attack = false
 				if card.action ~= "attack" then
 					card.action = "attack"
