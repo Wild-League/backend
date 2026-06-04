@@ -17,6 +17,7 @@ urlpatterns = [
 	path(r'users/get_friends/', views.UsersRelationshipModelViewSet.as_view({ 'get': 'list' })),
 	path(r'users/accept_friend_request/', views.UsersRelationshipModelViewSet.as_view({ 'post': 'accept_friend_request' })),
 	path(r'users/reject_friend_request/', views.UsersRelationshipModelViewSet.as_view({ 'post': 'reject_friend_request' })),
+	path(r'users/remove_friend/', views.UsersRelationshipModelViewSet.as_view({ 'post': 'remove_friend' })),
 ]
 
 urlpatterns += router.urls
