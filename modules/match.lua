@@ -18,6 +18,17 @@ local MatchEvents = {
 -- Must match tickrate returned from match_init.
 local TICKRATE = 10
 local RENDER_SCALE = 1.2
+-- Must match game tower draw scale (Tower:load uses scale_x/scale_y = 2).
+local TOWER_IMG_W = 64
+local TOWER_IMG_H = 64
+local TOWER_SCALE = 2
+
+-- Must match game: conf.lua window height, src/config/match_ui.lua deck strip, tower.lua layout.
+local LAYOUT_REF_WIDTH = 1344
+local LAYOUT_REF_HEIGHT = 768
+local DECK_UI_HEIGHT = 163
+local DEFAULT_WINDOW_HEIGHT = 756
+local PLAY_AREA_HEIGHT = DEFAULT_WINDOW_HEIGHT - DECK_UI_HEIGHT
 
 -- Cached rows from public.card (see ensure_nakama_card_fdw management command).
 local card_def_cache = {}
@@ -45,7 +56,7 @@ local function load_card_def(card_name)
 	end
 
 	local query = [[
-		SELECT life, speed, damage, attack_range, cooldown, attack_speed, frame_width, frame_height
+		SELECT life, speed, damage, attack_range, cooldown, attack_speed, frame_width, frame_height, type
 		FROM card
 		WHERE name = $1
 		LIMIT 1
@@ -61,6 +72,29 @@ local function load_card_def(card_name)
 	end
 
 	local row = rows[1]
+	local card_type = row.type or "char"
+
+	if card_type == "spell" then
+		local cast_ticks = math.max(1, math.floor(0.35 * TICKRATE + 0.5))
+		local aps = tonumber(row.attack_speed)
+		if aps and aps > 0 then
+			cast_ticks = math.max(1, math.floor((1.0 / aps) * TICKRATE + 0.5))
+		end
+
+		local def = {
+			card_type = "spell",
+			damage = tonumber(row.damage) or 0,
+			attack_range = tonumber(row.attack_range) or 0,
+			cooldown_ticks = cooldown_ticks_from_seconds(row.cooldown),
+			cast_ticks = cast_ticks,
+			frame_w = tonumber(row.frame_width) or 60,
+			frame_h = tonumber(row.frame_height) or 60
+		}
+
+		card_def_cache[card_name] = def
+		return def
+	end
+
 	local life = tonumber(row.life)
 	if not life or life <= 0 then
 		return nil
@@ -72,6 +106,7 @@ local function load_card_def(card_name)
 	end
 
 	local def = {
+		card_type = "char",
 		life = life,
 		speed = tonumber(row.speed) or 1.0,
 		damage = tonumber(row.damage) or 0,
@@ -88,10 +123,44 @@ end
 
 local WORLD = {
 	min_x = 0,
-	max_x = 1344,
+	max_x = LAYOUT_REF_WIDTH,
 	min_y = 0,
-	max_y = 756
+	max_y = PLAY_AREA_HEIGHT
 }
+
+local function tower_layout_slot(side, position)
+	local play_w = LAYOUT_REF_WIDTH
+	local play_h = PLAY_AREA_HEIGHT
+	local scale_x = play_w / LAYOUT_REF_WIDTH
+	local scale_y = play_h / LAYOUT_REF_HEIGHT
+	local center_x = play_w / 2
+	local center_y = play_h / 2
+
+	local slots = {
+		left = {
+			top = {
+				x = center_x - 470 * scale_x,
+				y = center_y - 180 * scale_y
+			},
+			bottom = {
+				x = center_x - 470 * scale_x,
+				y = center_y + 200 * scale_y
+			}
+		},
+		right = {
+			top = {
+				x = center_x + 470 * scale_x,
+				y = center_y - 180 * scale_y
+			},
+			bottom = {
+				x = center_x + 470 * scale_x,
+				y = center_y + 200 * scale_y
+			}
+		}
+	}
+
+	return slots[side][position]
+end
 
 local function sorted_keys(t)
 	local keys = {}
@@ -161,6 +230,48 @@ local function enemy_in_attack_range(attacker, target)
 		self_cx, self_cy, (attacker.attack_range or 0) / 2,
 		rx, ry, rw, rh
 	)
+end
+
+local function tower_hitbox_dimensions()
+	return TOWER_IMG_W * TOWER_SCALE, TOWER_IMG_H * TOWER_SCALE
+end
+
+local function tower_hitbox_origin(tower)
+	local rw, rh = tower_hitbox_dimensions()
+	return tower.x - rw / 2, tower.y - rh / 2
+end
+
+local function tower_in_attack_range(attacker, tower)
+	local self_cx, self_cy = char_range_center(attacker)
+	local rx, ry = tower_hitbox_origin(tower)
+	local rw, rh = tower_hitbox_dimensions()
+	return circle_rect_collision(
+		self_cx, self_cy, (attacker.attack_range or 0) / 2,
+		rx, ry, rw, rh
+	)
+end
+
+local function enemy_in_perception_range(attacker, target)
+	local self_cx, self_cy = char_range_center(attacker)
+	local rx, ry = char_hitbox_origin(target)
+	local rw, rh = char_hitbox_dimensions(target)
+	return circle_rect_collision(
+		self_cx, self_cy, (attacker.perception_range or 0) / 2,
+		rx, ry, rw, rh
+	)
+end
+
+local function enemy_in_spell_aoe(spell_x, spell_y, attack_range, target)
+	local rx, ry = char_hitbox_origin(target)
+	local rw, rh = char_hitbox_dimensions(target)
+	return circle_rect_collision(
+		spell_x, spell_y, (attack_range or 0) / 2,
+		rx, ry, rw, rh
+	)
+end
+
+local function is_char_entity(card)
+	return card and (card.card_type or "char") ~= "spell"
 end
 
 -- World X is authoritative (left base west, right base east). Clients always use
@@ -233,14 +344,15 @@ local function setup_players_and_towers(state, setupstate)
 			cooldowns = {}
 		}
 
-		local tower_x = side == "left" and 202 or 1142
+		local top_slot = tower_layout_slot(side, "top")
+		local bottom_slot = tower_layout_slot(side, "bottom")
 		local t1 = user_id .. "_tower_top"
 		local t2 = user_id .. "_tower_bottom"
 		state.towers[t1] = {
 			tower_id = t1,
 			owner_id = user_id,
-			x = tower_x,
-			y = 198,
+			x = top_slot.x,
+			y = top_slot.y,
 			max_life = 100,
 			current_life = 100,
 			destroyed = false
@@ -248,8 +360,8 @@ local function setup_players_and_towers(state, setupstate)
 		state.towers[t2] = {
 			tower_id = t2,
 			owner_id = user_id,
-			x = tower_x,
-			y = 578,
+			x = bottom_slot.x,
+			y = bottom_slot.y,
 			max_life = 100,
 			current_life = 100,
 			destroyed = false
@@ -294,6 +406,84 @@ local function reject_intent(dispatcher, message, reason, data)
 	}), { message.sender })
 end
 
+local function remove_card_entity(dispatcher, state, tick, entity_id)
+	local card = state.cards[entity_id]
+	if not card then
+		return
+	end
+
+	state.cards[entity_id] = nil
+	dispatcher.broadcast_message(MatchEvents.entity_removed, nk.json_encode({
+		match_tick = tick,
+		entity_id = entity_id,
+		owner_id = card.owner_id
+	}))
+end
+
+local function emit_entity_updated(dispatcher, state, tick, card)
+	local left_presences, right_presences = presences_by_side(state)
+	local function send_update(viewer_side, presences)
+		if #presences == 0 then
+			return
+		end
+		dispatcher.broadcast_message(MatchEvents.entity_updated, nk.json_encode({
+			match_tick = tick,
+			entity_id = card.entity_id,
+			entity_version = card.entity_version,
+			owner_id = card.owner_id,
+			card_name = card.card_name,
+			x = world_to_viewer_x(card.x, viewer_side),
+			y = card.y,
+			action = card.action,
+			current_life = card.current_life,
+			max_life = card.max_life
+		}), presences)
+	end
+	send_update("left", left_presences)
+	send_update("right", right_presences)
+end
+
+local function apply_spell_aoe_damage(dispatcher, state, tick, spell)
+	local hits = {}
+
+	for _, entity_id in ipairs(sorted_keys(state.cards)) do
+		local other = state.cards[entity_id]
+		if is_char_entity(other) and other.owner_id ~= spell.owner_id then
+			if enemy_in_spell_aoe(spell.x, spell.y, spell.attack_range, other) then
+				other.current_life = other.current_life - spell.damage
+				other.entity_version = other.entity_version + 1
+				emit_entity_updated(dispatcher, state, tick, other)
+
+				hits[#hits + 1] = {
+					entity_id = other.entity_id,
+					owner_id = other.owner_id,
+					damage = spell.damage,
+					target_current_life = other.current_life
+				}
+
+				if other.current_life <= 0 then
+					remove_card_entity(dispatcher, state, tick, other.entity_id)
+				end
+			end
+		end
+	end
+
+	if #hits > 0 then
+		dispatcher.broadcast_message(MatchEvents.damage_event, nk.json_encode({
+			match_tick = tick,
+			source_entity_id = spell.entity_id,
+			source_owner_id = spell.owner_id,
+			hits = hits
+		}))
+	end
+end
+
+local function tower_is_alive(tower)
+	return tower
+			and not tower.destroyed
+			and (tower.current_life or 0) > 0
+end
+
 local function maybe_end_match(dispatcher, state)
 	if state.winner_id then
 		return
@@ -305,7 +495,7 @@ local function maybe_end_match(dispatcher, state)
 	end
 
 	for _, tower in pairs(state.towers) do
-		if not tower.destroyed then
+		if tower_is_alive(tower) then
 			alive_by_owner[tower.owner_id] = (alive_by_owner[tower.owner_id] or 0) + 1
 		end
 	end
@@ -319,6 +509,7 @@ local function maybe_end_match(dispatcher, state)
 
 	if #alive_players == 1 then
 		state.winner_id = alive_players[1]
+		nk.logger_info("match ended: winner=" .. tostring(state.winner_id) .. " tick=" .. tostring(state.tick))
 		dispatcher.broadcast_message(MatchEvents.match_end, nk.json_encode({
 			match_tick = state.tick,
 			winner_id = state.winner_id
@@ -362,30 +553,55 @@ local function process_spawn_intent(dispatcher, state, tick, message, data)
 	local vy = tonumber(data.y) or WORLD.min_y
 	local x = clamp(viewer_to_world_x(vx, owner.side), WORLD.min_x, WORLD.max_x)
 	local y = clamp(vy, WORLD.min_y, WORLD.max_y)
-	local direction = owner.side == "left" and 1 or -1
 
-	local card = {
-		entity_id = card_id,
-		entity_version = 1,
-		owner_id = owner_id,
-		card_name = card_name,
-		x = x,
-		y = y,
-		action = "walk",
-		current_life = def.life,
-		max_life = def.life,
-		speed = def.speed,
-		damage = def.damage,
-		attack_range = def.attack_range,
-		attack_cooldown_ticks = def.attack_cooldown_ticks,
-		next_attack_tick = tick + def.attack_cooldown_ticks,
-		direction = direction,
-		frame_w = def.frame_w,
-		frame_h = def.frame_h
-	}
-
-	state.cards[card_id] = card
 	owner.cooldowns[card_name] = tick + def.cooldown_ticks
+
+	local card
+	if def.card_type == "spell" then
+		card = {
+			entity_id = card_id,
+			entity_version = 1,
+			owner_id = owner_id,
+			card_name = card_name,
+			card_type = "spell",
+			x = x,
+			y = y,
+			action = "attack",
+			current_life = 1,
+			max_life = 1,
+			damage = def.damage,
+			attack_range = def.attack_range,
+			frame_w = def.frame_w,
+			frame_h = def.frame_h,
+			remove_at_tick = tick + (def.cast_ticks or 1)
+		}
+		state.cards[card_id] = card
+		apply_spell_aoe_damage(dispatcher, state, tick, card)
+	else
+		local direction = owner.side == "left" and 1 or -1
+		card = {
+			entity_id = card_id,
+			entity_version = 1,
+			owner_id = owner_id,
+			card_name = card_name,
+			card_type = "char",
+			x = x,
+			y = y,
+			action = "walk",
+			current_life = def.life,
+			max_life = def.life,
+			speed = def.speed,
+			damage = def.damage,
+			attack_range = def.attack_range,
+			perception_range = (def.attack_range or 0) * 2,
+			attack_cooldown_ticks = def.attack_cooldown_ticks,
+			next_attack_tick = tick + def.attack_cooldown_ticks,
+			direction = direction,
+			frame_w = def.frame_w,
+			frame_h = def.frame_h
+		}
+		state.cards[card_id] = card
+	end
 
 	local left_presences, right_presences = presences_by_side(state)
 	local function send_spawn(viewer_side, presences)
@@ -403,6 +619,10 @@ local function process_spawn_intent(dispatcher, state, tick, message, data)
 end
 
 local function process_messages(dispatcher, state, tick, messages)
+	if state.winner_id then
+		return
+	end
+
 	for _, message in pairs(messages) do
 		local opcode = tonumber(message.op_code)
 		local payload = message.data or "{}"
@@ -420,29 +640,6 @@ local function process_messages(dispatcher, state, tick, messages)
 	end
 end
 
-local function emit_entity_updated(dispatcher, state, tick, card)
-	local left_presences, right_presences = presences_by_side(state)
-	local function send_update(viewer_side, presences)
-		if #presences == 0 then
-			return
-		end
-		dispatcher.broadcast_message(MatchEvents.entity_updated, nk.json_encode({
-			match_tick = tick,
-			entity_id = card.entity_id,
-			entity_version = card.entity_version,
-			owner_id = card.owner_id,
-			card_name = card.card_name,
-			x = world_to_viewer_x(card.x, viewer_side),
-			y = card.y,
-			action = card.action,
-			current_life = card.current_life,
-			max_life = card.max_life
-		}), presences)
-	end
-	send_update("left", left_presences)
-	send_update("right", right_presences)
-end
-
 local function get_nearest_enemy_card(state, card)
 	local best = nil
 	local best_d = math.huge
@@ -450,7 +647,10 @@ local function get_nearest_enemy_card(state, card)
 
 	for _, entity_id in ipairs(sorted_keys(state.cards)) do
 		local other = state.cards[entity_id]
-		if other.owner_id ~= card.owner_id then
+		if is_char_entity(other)
+				and other.owner_id ~= card.owner_id
+				and (other.current_life or 0) > 0
+				and enemy_in_perception_range(card, other) then
 			local other_cx, other_cy = char_range_center(other)
 			local d = dist(self_cx, self_cy, other_cx, other_cy)
 			if d < best_d then
@@ -499,10 +699,20 @@ local function move_towards(card, tx, ty)
 end
 
 local function simulate(dispatcher, state, tick)
+	if state.winner_id then
+		return
+	end
+
 	local removed = {}
 
 	for _, entity_id in ipairs(sorted_keys(state.cards)) do
 		local card = state.cards[entity_id]
+
+		if card.card_type == "spell" then
+			if tick >= (card.remove_at_tick or tick) then
+				removed[#removed + 1] = entity_id
+			end
+		else
 		local changed = false
 
 		local enemy_card = get_nearest_enemy_card(state, card)
@@ -525,7 +735,9 @@ local function simulate(dispatcher, state, tick)
 					dispatcher.broadcast_message(MatchEvents.damage_event, nk.json_encode({
 						match_tick = tick,
 						source_entity_id = card.entity_id,
+						source_owner_id = card.owner_id,
 						target_entity_id = enemy_card.entity_id,
+						target_owner_id = enemy_card.owner_id,
 						damage = card.damage,
 						target_current_life = enemy_card.current_life
 					}))
@@ -540,9 +752,9 @@ local function simulate(dispatcher, state, tick)
 				end
 			end
 		else
-			local enemy_tower, tower_distance = get_nearest_enemy_tower(state, card)
+			local enemy_tower = get_nearest_enemy_tower(state, card)
 			if enemy_tower then
-				if tower_distance <= card.attack_range then
+				if tower_in_attack_range(card, enemy_tower) then
 					local just_entered_attack = false
 					if card.action ~= "attack" then
 						card.action = "attack"
@@ -584,18 +796,11 @@ local function simulate(dispatcher, state, tick)
 			card.entity_version = card.entity_version + 1
 			emit_entity_updated(dispatcher, state, tick, card)
 		end
+		end
 	end
 
 	for _, entity_id in ipairs(removed) do
-		local card = state.cards[entity_id]
-		if card then
-			state.cards[entity_id] = nil
-			dispatcher.broadcast_message(MatchEvents.entity_removed, nk.json_encode({
-				match_tick = tick,
-				entity_id = entity_id,
-				owner_id = card.owner_id
-			}))
-		end
+		remove_card_entity(dispatcher, state, tick, entity_id)
 	end
 
 	maybe_end_match(dispatcher, state)
@@ -653,10 +858,13 @@ function M.match_leave(context, dispatcher, tick, state, presences)
 
 	if #connected == 1 and not state.winner_id then
 		state.winner_id = connected[1]
+		nk.logger_info("match ended (forfeit): winner=" .. tostring(state.winner_id))
 		dispatcher.broadcast_message(MatchEvents.match_end, nk.json_encode({
 			match_tick = state.tick,
 			winner_id = state.winner_id
 		}))
+		broadcast_snapshot(dispatcher, state)
+		return nil
 	end
 
 	return state
@@ -664,9 +872,18 @@ end
 
 function M.match_loop(context, dispatcher, tick, state, messages)
 	state.tick = tick
-	process_messages(dispatcher, state, tick, messages)
-	simulate(dispatcher, state, tick)
+
+	if not state.winner_id then
+		process_messages(dispatcher, state, tick, messages)
+		simulate(dispatcher, state, tick)
+	end
+
 	broadcast_snapshot(dispatcher, state)
+
+	if state.winner_id then
+		return nil
+	end
+
 	return state
 end
 
