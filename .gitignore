@@ -1,5 +1,6 @@
 .cookie
 .vscode
+data/
 
 venv/
 __pycache__

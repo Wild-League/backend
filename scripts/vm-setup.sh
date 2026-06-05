@@ -64,9 +64,9 @@ else
 fi
 
 # ── 4. Initial build & start ──────────────────────────────────────────────────
-info "Building images and starting services..."
+info "Building images and starting services (excluding nginx — SSL must be initialised first)..."
 cd "$DEPLOY_PATH"
-docker compose up --build -d
+docker compose up --build -d --scale nginx=0
 
 info "Running database migrations..."
 docker compose exec -T api python manage.py migrate --noinput
@@ -74,3 +74,13 @@ docker compose exec -T api python manage.py migrate --noinput
 info ""
 info "Setup complete. Services running:"
 docker compose ps
+
+info ""
+info "──────────────────────────────────────────────────────────────────────────"
+info "NEXT STEP: initialise Let's Encrypt TLS before starting nginx."
+info ""
+info "  Ensure DNS for wildleague.org points to this VM, then run:"
+info "  CERTBOT_EMAIL=you@example.com bash $DEPLOY_PATH/scripts/init-ssl.sh"
+info ""
+info "  This only needs to be done once. The certbot container handles renewals."
+info "──────────────────────────────────────────────────────────────────────────"
