@@ -23,6 +23,7 @@ class Users(AbstractBaseUser):
 	agreement = models.BooleanField(blank=True, null=True)
 	public_key = models.CharField(blank=True, null=True)
 	private_key = models.CharField(blank=True, null=True)
+	nakama_user_id = models.CharField(max_length=64, blank=True, null=True)
 
 	is_superuser = models.BooleanField(blank=True, null=True)
 	is_staff = models.BooleanField(blank=True, null=True)

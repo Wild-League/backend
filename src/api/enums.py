@@ -9,5 +9,5 @@ class ActorType(str, Enum):
 class RelationshipType(models.TextChoices):
 	Block = 'Block'
 	Friend = 'Friend'
-	FriendRequest = 'FriendRequest',
+	FriendRequest = 'FriendRequest'
 	Rejected = 'Rejected' # Friend Request Rejected

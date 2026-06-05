@@ -39,6 +39,8 @@ services:
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
+      API_URL: http://api:8000
+      NAKAMA_URL: http://nakama:7350
     ports:
       - "8000:8000"
     depends_on:

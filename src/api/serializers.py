@@ -5,6 +5,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from .models import Deck, Card, Users, UsersRelationship, Waitlist
 from .enums import ActorType, RelationshipType
+from .ap.user_urls import ap_user_urls
 import hashlib
 
 
@@ -47,6 +48,8 @@ class AuthSerializer(serializers.ModelSerializer):
 			encryption_algorithm=serialization.NoEncryption()
 		)
 
+		ap_urls = ap_user_urls(username)
+
 		user = Users(
 			email=self.validated_data['email'],
 			username=username,
@@ -55,10 +58,10 @@ class AuthSerializer(serializers.ModelSerializer):
 			display_name=f'@{username}{settings.DOMAIN}',
 			domain=settings.DOMAIN,
 			level=1,
-			url=f'{settings.FRONT_URL}{username}',
-			long_url=f'{settings.FRONT_URL}{username}/json',
-			inbox_url=f'{settings.FRONT_URL}{username}/inbox',
-			outbox_url=f'{settings.FRONT_URL}{username}/outbox',
+			url=ap_urls['url'],
+			long_url=ap_urls['long_url'],
+			inbox_url=ap_urls['inbox_url'],
+			outbox_url=ap_urls['outbox_url'],
 			created_at=datetime.now(),
 			public_key=public_key.decode('utf-8'),
 			private_key=new_private_key.decode('utf-8')

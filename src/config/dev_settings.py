@@ -15,7 +15,15 @@ APP_NAME = environ.get('FLY_APP_NAME')
 ALLOWED_HOSTS = [f"{APP_NAME}.fly.dev", 'localhost', 'api', '127.0.0.1']
 
 FRONT_URL = 'http://localhost:3000/'
+API_URL = getenv('API_URL', 'http://localhost:8000').rstrip('/')
+# Public-facing base URL used for ActivityPub IDs and activity_id generation.
+# Defaults to API_URL; set explicitly in Docker so it stays as the external URL
+# even when API_URL is overridden to the internal service name (http://api:8000).
+PUBLIC_URL = getenv('PUBLIC_URL', getenv('URL', API_URL)).rstrip('/')
 DOMAIN = '@wildleague.org'
+
+NAKAMA_URL = getenv('NAKAMA_URL', 'http://localhost:7350').rstrip('/')
+NAKAMA_HTTP_KEY = getenv('NAKAMA_HTTP_KEY', 'defaulthttpkey')
 
 # SeaweedFS S3-compatible storage
 SEAWEED = {

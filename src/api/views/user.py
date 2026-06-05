@@ -41,3 +41,18 @@ class UsersModelViewSet(viewsets.ModelViewSet):
 		user = Users.objects.get(id=user_id)
 		serialized_user = UsersSerializer(user).data
 		return Response(data=serialized_user, status=status.HTTP_200_OK)
+
+	@action(detail=False, methods=['post'])
+	def set_nakama_id(self, request):
+		nakama_user_id = request.data.get('nakama_user_id')
+		if not nakama_user_id:
+			return Response(
+				{ 'error': 'nakama_user_id is required' },
+				status=status.HTTP_400_BAD_REQUEST,
+			)
+
+		user = request.user
+		user.nakama_user_id = nakama_user_id
+		user.save(update_fields=['nakama_user_id'])
+
+		return Response(status=status.HTTP_200_OK)
