@@ -1,5 +1,17 @@
 local config = require("lapis.config")
 
+local function unquote(value)
+	if type(value) ~= "string" or #value < 2 then
+		return value
+	end
+	local first = value:sub(1, 1)
+	local last = value:sub(-1)
+	if (first == "'" or first == "\"") and first == last then
+		return value:sub(2, -2)
+	end
+	return value
+end
+
 local function env(name, fallback)
 	local value = os.getenv(name)
 	if value == nil or value == "" then
@@ -13,8 +25,12 @@ local function rstrip_slash(value)
 end
 
 local function postgres_config()
+	local host = env("POSTGRES_HOST", "127.0.0.1")
+	if host == "localhost" then
+		host = "127.0.0.1"
+	end
 	return {
-		host = env("POSTGRES_HOST", "localhost"),
+		host = host,
 		port = tonumber(env("POSTGRES_PORT", "5432")),
 		user = env("POSTGRES_USER", "postgres"),
 		password = os.getenv("POSTGRES_PASSWORD") or "",
@@ -31,7 +47,10 @@ local function app_config(code_cache)
 		code_cache = code_cache,
 		num_workers = 1,
 		port = tonumber(env("PORT", "9090")),
-		secret = os.getenv("SECRET_KEY"),
+		secret = unquote(os.getenv("SECRET_KEY")),
+		-- dev_settings SIMPLE_JWT: access and refresh each last one day.
+		access_token_lifetime = 86400,
+		refresh_token_lifetime = 86400,
 		postgres = postgres_config(),
 		url = url,
 		api_url = api_url,
