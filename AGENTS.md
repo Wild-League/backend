@@ -6,9 +6,9 @@ This file provides guidance for agentic coding agents working in this repository
 
 ## Stack Overview
 
-- **Language**: Lua (public API) and Python 3.11 (management commands)
+- **Language**: Lua (public API and ops scripts). Python remains for the leftover Django HTTP code and its tests.
 - **Public API**: Lapis on OpenResty. The Compose `api` service listens on port 8000. Edge nginx proxies to `http://api:8000`.
-- **Ops commands**: Django 5.0.2 management commands `seed_default_cards` and `ensure_nakama_card_fdw` (`docker compose run --rm ops <command>`). Gunicorn is not the public API.
+- **Ops commands**: Lua scripts `seed_default_cards` and `ensure_nakama_card_fdw`, and Lapis migrations (`docker compose run --rm ops <command>`). Gunicorn is not the public API.
 - **Database**: PostgreSQL 16
 - **Auth**: HS256 JWTs with the existing `SECRET_KEY` and `user_id` claim
 - **Protocol layer**: ActivityPub
@@ -68,8 +68,8 @@ docker compose up
 # Docker with file-watch hot reload
 docker compose up --watch
 
-# Django management commands (not the HTTP server)
-docker compose run --rm ops migrate --noinput
+# Schema, card seed, and the Nakama foreign table (not the HTTP server)
+docker compose run --rm ops migrate
 docker compose run --rm ops seed_default_cards
 docker compose run --rm ops ensure_nakama_card_fdw
 ```

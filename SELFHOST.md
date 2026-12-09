@@ -1,11 +1,11 @@
 # Self-hosting the Wildleague backend
 
-This document describes how to run the API and its dependencies on your own machine or server. The supported path is **Docker Compose**, which brings up PostgreSQL, the Lapis API, Nakama (realtime), and SeaweedFS (S3-compatible object storage). Django stays in the tree for the management commands `seed_default_cards` and `ensure_nakama_card_fdw`.
+This document describes how to run the API and its dependencies on your own machine or server. The supported path is **Docker Compose**, which brings up PostgreSQL, the Lapis API, Nakama (realtime), and SeaweedFS (S3-compatible object storage). Schema, the card catalog seed, and the Nakama foreign table are Lua scripts on the `ops` service.
 
 ## Requirements
 
 - **Docker** and **Docker Compose** (v2 plugin: `docker compose`)
-- For the management commands outside Docker: **Python 3.11**, **PostgreSQL 16**, and dependencies from `requirements.txt`
+- To run the ops scripts outside Docker: Lua with the same libraries as the Lapis image (`pgmoon`, `luasec`) and PostgreSQL 16
 
 Nakama’s published image is `linux/amd64`; on Apple Silicon, Docker will emulate amd64 (see `platform: linux/amd64` in `docker-compose.yml`).
 
@@ -58,7 +58,7 @@ Nakama’s published image is `linux/amd64`; on Apple Silicon, Docker will emula
 
 5. **Optional: seed default cards**
 
-   After the API and SeaweedFS are healthy, seed the built-in card catalog and mirror assets into SeaweedFS (see `src/api/management/commands/seed_default_cards.py`):
+   After the API and SeaweedFS are healthy, seed the built-in card catalog and mirror assets into SeaweedFS (`scripts/seed_default_cards.lua`):
 
 	First, you'll probably need to create the bucket manually `cards`.
 
@@ -81,7 +81,7 @@ Nakama’s published image is `linux/amd64`; on Apple Silicon, Docker will emula
 |----------------|------------------------------|-------------------------|
 | `api`          | Lapis on OpenResty           | internal `8000` (edge nginx proxies here) |
 | `nginx`        | Public edge proxy            | `80`, `443`             |
-| `ops`          | Django management commands   | none (profile `ops`)   |
+| `ops`          | Lapis migrations and ops scripts | none (profile `ops`) |
 | `postgres`     | PostgreSQL 16                | `5432`                  |
 | `nakama`       | Game server (realtime)       | `7349`, `7350`, `7351`  |
 | `seaweedfs-s3` | S3 API for object storage    | `8333`                  |
@@ -96,7 +96,7 @@ Game clients and tooling connect to Nakama on the gRPC/HTTP ports above; Lua mod
 - **`DJANGO_SETTINGS_MODULE`** — defaults via `manage.py`: `src.config.dev_settings` unless `ENV=production`, then `src.config.prod_settings`.
 - For self-hosting with **environment-driven** database and SeaweedFS settings, use **`src.config.dev_settings`** and set variables in `.env` (as in `.env.example`). The checked-in `prod_settings` module is tailored to deployed infrastructure; prefer `dev_settings` plus env vars for your own deployment.
 
-`ENV=production` starts Lapis with code caching on (`docker/lapis/entrypoint.sh`). `entrypoint.sh` at the repo root only runs Django management commands, for example `docker compose run --rm ops ensure_nakama_card_fdw`.
+`ENV=production` starts Lapis with code caching on (`docker/lapis/entrypoint.sh`). `docker compose run --rm ops ensure_nakama_card_fdw` runs `scripts/ensure_nakama_card_fdw.lua`. `docker compose run --rm ops migrate` applies `db/migrations.lua`.
 
 ## Reverse proxy and TLS
 

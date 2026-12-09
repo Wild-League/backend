@@ -54,7 +54,8 @@ services:
       - .:/app
     build:
       context: .
-      dockerfile: Dockerfile
+      dockerfile: docker/lapis/Dockerfile
+    entrypoint: ["sh", "/app/scripts/ops.sh"]
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
