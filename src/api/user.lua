@@ -1,10 +1,13 @@
 local lapis = require("lapis")
+local respond_to = require("lapis.application").respond_to
 local prefix_route = require("src.prefix_routes")
 local Access = require("src.services.access")
 local DeckRequest = require("src.services.deck_request")
+local Drf = require("src.services.drf_fields")
 local FriendRequest = require("src.services.friend_request")
 local FriendService = require("src.services.friend_service")
 local Nakama = require("src.services.nakama")
+local UserRequest = require("src.services.user_request")
 local UserService = require("src.services.user_service")
 local RelationshipSerializer = require("src.serializers.relationship_serializer")
 local ActorSerializer = require("src.serializers.actor_serializer")
@@ -253,6 +256,152 @@ local function actor(self)
 	return { status = 200, json = document }
 end
 
+local function list_users()
+	local _, err = Access.authenticate()
+	if err then
+		return err
+	end
+	local ok, rows = pcall(UserService.list_accounts)
+	if not ok then
+		return Http.server_error("user list: " .. tostring(rows))
+	end
+	return { status = 200, json = UserSerializer.list(rows) }
+end
+
+local function unique_username()
+	return Http.json(400, { username = { "This field must be unique." } })
+end
+
+local function create_user()
+	local _, err = Access.require_user()
+	if err then
+		return err
+	end
+	local data, parse_err = parse_body()
+	if parse_err then
+		return parse_err
+	end
+	local object, object_errors = DeckRequest.as_object(data)
+	if object_errors then
+		return Http.json(400, object_errors)
+	end
+	local fields, field_errors = UserRequest.account(object, false)
+	if field_errors then
+		return Http.json(400, field_errors)
+	end
+	local taken_ok, taken = pcall(UserService.username_exists, fields.username)
+	if not taken_ok then
+		return Http.server_error("user create lookup: " .. tostring(taken))
+	end
+	if taken then
+		return unique_username()
+	end
+	local created, create_err = UserService.create_account(fields)
+	if not created then
+		if create_err == "username_taken" then
+			return unique_username()
+		end
+		return Http.server_error("user create: " .. tostring(create_err))
+	end
+	local ok, row = pcall(UserService.find_by_id, created)
+	if not ok or not row then
+		return Http.server_error("user create reload: " .. tostring(row))
+	end
+	return { status = 201, json = UserSerializer.me(row) }
+end
+
+local function save_user(self, partial)
+	local _, err = Access.require_user()
+	if err then
+		return err
+	end
+	-- GET looks this segment up as a username. Writes use the primary key.
+	local id = Drf.path_id(self.params.username)
+	if not id then
+		return Http.not_found()
+	end
+	local found_ok, current = pcall(UserService.find_by_id, id)
+	if not found_ok then
+		return Http.server_error("user update: " .. tostring(current))
+	end
+	if not current then
+		return Http.not_found()
+	end
+	local data, parse_err = parse_body()
+	if parse_err then
+		return parse_err
+	end
+	local object, object_errors = DeckRequest.as_object(data)
+	if object_errors then
+		return Http.json(400, object_errors)
+	end
+	local fields, field_errors = UserRequest.account(object, partial)
+	if field_errors then
+		return Http.json(400, field_errors)
+	end
+	if fields.username and fields.username ~= current.username then
+		local taken_ok, taken = pcall(UserService.username_exists, fields.username)
+		if not taken_ok then
+			return Http.server_error("user update lookup: " .. tostring(taken))
+		end
+		if taken then
+			return unique_username()
+		end
+	end
+	local ok, row, update_err = pcall(UserService.apply_account, id, fields)
+	if not ok then
+		return Http.server_error("user update: " .. tostring(row))
+	end
+	if update_err == "username_taken" then
+		return unique_username()
+	end
+	if not row then
+		if update_err then
+			return Http.server_error("user update: " .. tostring(update_err))
+		end
+		return Http.not_found()
+	end
+	return { status = 200, json = UserSerializer.me(row) }
+end
+
+local function replace_user(self)
+	return save_user(self, false)
+end
+
+local function patch_user(self)
+	return save_user(self, true)
+end
+
+local function destroy_user(self)
+	local _, err = Access.require_user()
+	if err then
+		return err
+	end
+	local id = Drf.path_id(self.params.username)
+	if not id then
+		return Http.not_found()
+	end
+	local found_ok, current = pcall(UserService.find_by_id, id)
+	if not found_ok then
+		return Http.server_error("user delete: " .. tostring(current))
+	end
+	if not current then
+		return Http.not_found()
+	end
+	local removed, delete_err = UserService.delete(id)
+	if delete_err then
+		return Http.server_error("user delete: " .. delete_err)
+	end
+	if not removed then
+		return Http.not_found()
+	end
+	return Http.empty(204)
+end
+
+local function method_not_allowed(self)
+	return Http.method_not_allowed(self)
+end
+
 -- Fixed paths before /:username, or "me" and "add_friend" are captured as names.
 user:post(prefix_route:add("api", "/users/set_nakama_id/", set_nakama_id))
 user:post(prefix_route:add("api", "/users/add_friend/", add_friend))
@@ -261,6 +410,19 @@ user:post(prefix_route:add("api", "/users/accept_friend_request/", accept_friend
 user:post(prefix_route:add("api", "/users/reject_friend_request/", reject_friend_request))
 user:post(prefix_route:add("api", "/users/remove_friend/", remove_friend))
 user:get(prefix_route:add("api", "/users/me/", me))
-user:get(prefix_route:add("api", "/users/:username/", actor))
+user:match(prefix_route:add("api", "/users/", respond_to({
+	GET = list_users,
+	POST = create_user,
+	HEAD = list_users,
+	on_invalid_method = method_not_allowed,
+})))
+user:match(prefix_route:add("api", "/users/:username/", respond_to({
+	GET = actor,
+	PUT = replace_user,
+	PATCH = patch_user,
+	DELETE = destroy_user,
+	HEAD = actor,
+	on_invalid_method = method_not_allowed,
+})))
 
 return user

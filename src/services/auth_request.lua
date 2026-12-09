@@ -142,4 +142,8 @@ function AuthRequest.signup_fields(data)
 	}
 end
 
+function AuthRequest.valid_email(email)
+	return valid_email(email)
+end
+
 return AuthRequest

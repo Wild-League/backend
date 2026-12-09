@@ -11,4 +11,12 @@ function UserSerializer.me(row)
 	}
 end
 
+function UserSerializer.list(rows)
+	local list = {}
+	for i, row in ipairs(rows or {}) do
+		list[i] = UserSerializer.me(row)
+	end
+	return values.array(list)
+end
+
 return UserSerializer

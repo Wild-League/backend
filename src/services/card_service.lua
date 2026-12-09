@@ -50,6 +50,60 @@ function CardService.parse_list_query(params)
 	return limit, name
 end
 
+local function sql_value(value)
+	local Drf = require("src.services.drf_fields")
+	if value == Drf.NULL then
+		return require("lapis.db").NULL
+	end
+	return value
+end
+
+local function column_map(fields)
+	local columns = {}
+	for name, value in pairs(fields or {}) do
+		columns[name] = sql_value(value)
+	end
+	return columns
+end
+
+function CardService.find(id)
+	local db = require("lapis.db")
+	local rows = db.query(COLUMNS .. " WHERE id = ? LIMIT 1", id)
+	return rows and rows[1] or nil
+end
+
+function CardService.create(fields)
+	local db = require("lapis.db")
+	local columns = column_map(fields)
+	columns.created_at = os.date("!%Y-%m-%d")
+	local rows = db.insert("card", columns, "id")
+	local row = type(rows) == "table" and rows[1] or nil
+	if not row or row.id == nil then
+		return nil, "insert returned no id"
+	end
+	return CardService.find(row.id)
+end
+
+function CardService.apply(id, fields)
+	local db = require("lapis.db")
+	local columns = column_map(fields)
+	if next(columns) then
+		db.update("card", columns, { id = id })
+	end
+	return CardService.find(id)
+end
+
+function CardService.delete(id)
+	local db = require("lapis.db")
+	local ok, err = pcall(function()
+		return db.query("DELETE FROM card WHERE id = ? RETURNING id", id)
+	end)
+	if not ok then
+		return nil, tostring(err)
+	end
+	return err and err[1] ~= nil
+end
+
 function CardService.list(limit, name)
 	local db = require("lapis.db")
 	local sql = COLUMNS
