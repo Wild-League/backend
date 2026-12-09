@@ -47,6 +47,24 @@ services:
       postgres:
         condition: service_healthy
     restart: "no"
+  lapis:
+    volumes:
+      - .:/app
+    build:
+      context: .
+      dockerfile: docker/lapis/Dockerfile
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      API_URL: http://api:8000
+      NAKAMA_URL: http://nakama:7350
+      PORT: "9090"
+    ports:
+      - "9090:9090"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
   nginx:
     image: nginx:alpine
     ports:
