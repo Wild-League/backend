@@ -20,6 +20,7 @@ COPY src/api/user.lua src/api/user.lua
 COPY src/api/card.lua src/api/card.lua
 COPY src/api/deck.lua src/api/deck.lua
 COPY src/api/inbox.lua src/api/inbox.lua
+COPY src/api/nodeinfo.lua src/api/nodeinfo.lua
 COPY src/serializers src/serializers
 COPY src/services src/services
 COPY src/well_known src/well_known
