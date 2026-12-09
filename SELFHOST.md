@@ -91,19 +91,17 @@ PostgreSQL is initialized with two databases: the app DB (`POSTGRES_DB`, default
 
 Game clients and tooling connect to Nakama on the gRPC/HTTP ports above; Lua modules for Nakama live under `realtime/modules/` in this repo.
 
-## Settings module
+## Settings
 
-- **`DJANGO_SETTINGS_MODULE`** — defaults via `manage.py`: `src.config.dev_settings` unless `ENV=production`, then `src.config.prod_settings`.
-- For self-hosting with **environment-driven** database and SeaweedFS settings, use **`src.config.dev_settings`** and set variables in `.env` (as in `.env.example`). The checked-in `prod_settings` module is tailored to deployed infrastructure; prefer `dev_settings` plus env vars for your own deployment.
+Lapis reads the process environment (`config.lua`). Database, Nakama, and SeaweedFS settings come from `.env` (see `.env.example`).
+
+`scripts/seed_default_cards.lua` still reads `DJANGO_SETTINGS_MODULE` as a string. It does not load a Python module. The SeaweedFS endpoint defaults to `seaweedfs-s3:8333` when that value is `src.config.prod_settings`, or when it is empty and `ENV=production`. Any other value, including `src.config.dev_settings` from `.env.example`, keeps the `localhost:8333` default. Set `SEAWEED_S3_ENDPOINT` to override the default.
 
 `ENV=production` starts Lapis with code caching on (`docker/lapis/entrypoint.sh`). `docker compose run --rm ops ensure_nakama_card_fdw` runs `scripts/ensure_nakama_card_fdw.lua`. `docker compose run --rm ops migrate` applies `db/migrations.lua`.
 
 ## Reverse proxy and TLS
 
-For a public host, terminate HTTPS at the edge nginx service and forward to `api:8000` (Lapis). The checked-in proxy already does this. Update Django-related settings as needed when running the management commands:
-
-- `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` in `dev_settings.py` (or a forked settings module) for your domain.
-- Ensure `FRONT_URL` matches your frontend origin if you rely on it for redirects or links.
+For a public host, terminate HTTPS at the edge nginx service and forward to `api:8000` (Lapis). The checked-in proxy already does this. Set `API_URL`, `PUBLIC_URL`, and `URL` in `.env` to the public origin.
 
 ## Operational notes
 
