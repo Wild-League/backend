@@ -1,5 +1,14 @@
 local UserService = {}
 
+function UserService.find_by_id(id)
+	local db = require("lapis.db")
+	local rows = db.query(
+		"SELECT id, username, email, level FROM users WHERE id = ? LIMIT 1",
+		id
+	)
+	return rows and rows[1] or nil
+end
+
 function UserService.find_by_username(username)
 	local db = require("lapis.db")
 	local rows = db.query(

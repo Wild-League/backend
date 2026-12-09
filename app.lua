@@ -1,4 +1,8 @@
+local cjson = require("cjson")
 local lapis = require("lapis")
+
+-- DRF leaves "/" unescaped, so stored image URLs stay absolute on the wire.
+cjson.encode_escape_forward_slash(false)
 
 local api = require("src.api.api")
 local well_known = require("src.well_known.well_known")

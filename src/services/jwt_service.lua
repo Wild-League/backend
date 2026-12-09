@@ -77,4 +77,47 @@ function JWTService.pair(secret, user_id, opts)
 	return { access = access, refresh = refresh }
 end
 
+-- Returns the access token's user id.
+-- On failure: nil, "invalid", message | nil, "identity" | nil, "server", message.
+function JWTService.read_access(secret, token)
+	if type(secret) ~= "string" or secret == "" then
+		return nil, "server", "missing secret"
+	end
+	if type(token) ~= "string" or token == "" then
+		return nil, "invalid", "Token is invalid or expired"
+	end
+	local ok, jwt_obj = pcall(function()
+		return jwt:verify(secret, token)
+	end)
+	if not ok then
+		return nil, "server", tostring(jwt_obj)
+	end
+	if not jwt_obj.verified then
+		local reason = tostring(jwt_obj.reason or "")
+		if reason:find("expired", 1, true) then
+			return nil, "invalid", "Token 'exp' claim has expired"
+		end
+		return nil, "invalid", "Token is invalid or expired"
+	end
+	local header = jwt_obj.header or {}
+	if header.alg ~= "HS256" then
+		return nil, "invalid", "Token is invalid or expired"
+	end
+	local payload = jwt_obj.payload or {}
+	if type(payload.exp) ~= "number" then
+		return nil, "invalid", "Token has no 'exp' claim"
+	end
+	if payload.token_type ~= "access" then
+		return nil, "invalid", "Token has wrong type"
+	end
+	local user_id = payload.user_id
+	if type(user_id) == "string" and user_id:match("^%d+$") then
+		user_id = tonumber(user_id)
+	end
+	if type(user_id) ~= "number" or user_id % 1 ~= 0 then
+		return nil, "identity"
+	end
+	return user_id
+end
+
 return JWTService
