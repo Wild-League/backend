@@ -6,230 +6,72 @@ This file provides guidance for agentic coding agents working in this repository
 
 ## Stack Overview
 
-- **Language**: Python 3.11
-- **Framework**: Django 5.0.2 + Django REST Framework
-- **Database**: PostgreSQL 16
-- **Auth**: `djangorestframework-simplejwt`
-- **Protocol layer**: ActivityPub (`src/api/ap/`)
-- **Game server**: Nakama (Lua modules in `realtime/modules/`)
-- **File storage**: SeaweedFS
-- **Runtime**: Gunicorn in production; `manage.py runserver` in development
+- **Language**: Lua. The public API and the ops commands are Lapis / OpenResty.
+- **Public API**: The Compose `api` service listens on port 8000. Edge nginx proxies to `http://api:8000`.
+- **Ops commands**: `docker compose run --rm ops migrate`, `seed_default_cards`, and `ensure_nakama_card_fdw`.
+- **Database**: PostgreSQL 16. Schema lives in `db/migrations.lua`.
+- **Auth**: HS256 JWTs with `SECRET_KEY` and a `user_id` claim.
+- **Protocol layer**: ActivityPub, under `src/services/activitypub/`.
+- **Game server**: Nakama. Its Lua modules live in `modules/`.
+- **File storage**: SeaweedFS.
+- **Images**: `api` and `ops` both build from `docker/lapis/Dockerfile`.
 
 ---
 
 ## Project Structure
 
-```
-backend/
-├── manage.py                  # Django CLI entry point
-├── requirements.txt           # Pinned Python dependencies
-├── docker-compose.yml         # Full service stack
-├── Dockerfile
-├── src/
-│   ├── urls.py                # Root URL conf (admin + v1/)
-│   ├── config/
-│   │   ├── dev_settings.py
-│   │   └── prod_settings.py
-│   └── api/                   # Single Django app
-│       ├── models.py
-│       ├── serializers.py
-│       ├── enums.py
-│       ├── urls.py
-│       ├── views/             # One file per resource
-│       │   ├── __init__.py    # Re-exports all views with *
-│       │   ├── auth.py
-│       │   ├── card.py
-│       │   ├── deck.py
-│       │   ├── user.py
-│       │   ├── user_relation.py
-│       │   └── waitlist.py
-│       └── ap/                # ActivityPub protocol layer
-│           ├── types.py
-│           └── activities/
-└── realtime/modules/          # Nakama Lua game logic
-```
-
-Settings module is selected by the `ENV` environment variable:
-- `ENV=production` → `src.config.prod_settings`
-- Default → `src.config.dev_settings`
+- `app.lua`, `config.lua` — Lapis application and environment config
+- `db/migrations.lua` — schema
+- `scripts/ops.sh` — ops entrypoint on the Lapis image
+- `scripts/seed_default_cards.lua`, `scripts/ensure_nakama_card_fdw.lua`
+- `src/api/` — Lapis route modules
+- `src/services/`, `src/serializers/`
+- `spec/` — Lua checks, run with OpenResty
+- `modules/` — Nakama Lua. This is not the HTTP app.
+- `docker/lapis/` — OpenResty image
 
 ---
 
-## Build, Run & Install
+## Build and run
 
 ```bash
-# Install dependencies
-pip install -r requirements.txt
+docker compose up --build
 
-# Apply migrations
-python manage.py migrate
-
-# Run development server
-python manage.py runserver
-
-# Run with Docker (all services)
-docker compose up
-
-# Docker with file-watch hot reload
-docker compose up --watch
+docker compose run --rm ops migrate
+docker compose run --rm ops seed_default_cards
+docker compose run --rm ops ensure_nakama_card_fdw
 ```
+
+`ENV=production` starts Lapis with code caching on (`docker/lapis/entrypoint.sh`).
 
 ---
 
 ## Testing
 
-Django's built-in test runner is used. No external test framework (pytest, etc.) is configured.
+Checks live in `spec/*.lua` and run under OpenResty:
 
 ```bash
-# Run all tests
-python manage.py test
-
-# Run tests for the api app only
-python manage.py test src.api
-
-# Run a specific TestCase class
-python manage.py test src.api.tests.MyTestCase
-
-# Run a single test method
-python manage.py test src.api.tests.MyTestCase.test_method_name
+resty spec/auth_spec.lua
 ```
-
-Tests live in `src/api/tests.py`. When adding new tests, extend `django.test.TestCase`.
-Use `APIClient` from `rest_framework.test` for endpoint tests.
 
 ---
 
-## Linting & Formatting
+## Formatting
 
-No automated linter or formatter (flake8, black, isort, mypy) is currently configured.
-Follow the rules below manually. When a linter/formatter is introduced, defer to its output.
-
-**`.editorconfig` enforces:**
-- Indentation: **tabs**, tab width 2
-- Line endings: LF
-- Charset: UTF-8
-- Trim trailing whitespace
-- Insert final newline
+`.editorconfig` uses tabs (width 2), LF, and UTF-8. Use tabs in Lua.
 
 ---
 
-## Code Style Guidelines
+## Environment
 
-### Indentation
-Use **tabs** (size 2) throughout Python files. Do not use spaces for indentation.
+See `.env.example`.
 
-### Imports
-Order imports in three groups, separated by a blank line:
-1. Standard library
-2. Third-party packages (Django, DRF, cryptography, etc.)
-3. Internal project imports
+- `ENV` — `production` enables Lapis code caching.
+- `SECRET_KEY` — JWT signing secret.
+- `POSTGRES_HOST`, `POSTGRES_PORT`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_DB` — PostgreSQL.
+- `NAKAMA_URL`, `NAKAMA_HTTP_KEY` — Nakama HTTP.
+- `API_URL`, `URL`, `PUBLIC_URL`, `DOMAIN` — public origins.
+- `SEAWEED_*` — SeaweedFS. `SEAWEED_S3_ENDPOINT` overrides the seed script's default host.
+- `DJANGO_SETTINGS_MODULE` — string read by `scripts/seed_default_cards.lua`. It does not load a module. `src.config.prod_settings`, or an empty value together with `ENV=production`, selects the default host `seaweedfs-s3:8333`. Any other value keeps `localhost:8333`.
 
-For internal imports, prefer **relative imports** within the same app:
-```python
-# Preferred within src/api/
-from ..models import Card, Users
-from ..serializers import CardSerializer
-```
-
-Use absolute `src.`-prefixed imports only when crossing app/package boundaries:
-```python
-from src.api.enums import RelationshipType
-```
-
-Do not mix both styles in the same file.
-
-### Naming Conventions
-
-| Construct | Convention | Example |
-|---|---|---|
-| Classes | `PascalCase` | `AuthModelViewSet`, `Follow` |
-| Django models | `PascalCase` | `Users`, `DeckCard`, `UsersRelationship` |
-| DB table names | `snake_case` via `Meta.db_table` | `'deck_card'`, `'users_relationship'` |
-| ViewSets | `<Entity>ModelViewSet` | `CardModelViewSet` |
-| Serializers | `<Entity>Serializer` | `DeckCardsSerializer` |
-| Enums (class) | `PascalCase` | `RelationshipType`, `ActivityType` |
-| Enum values | `PascalCase` (not SCREAMING_SNAKE) | `FriendRequest`, `Follow` |
-| Functions/methods | `snake_case` | `accept_friend_request` |
-| Variables | `snake_case` | `user_id`, `serialized_deck` |
-| URL patterns/actions | `snake_case` | `accept_friend_request/` |
-| Files | `snake_case` | `user_relation.py` |
-
-### Models
-- Always specify `db_table` in `Meta` using `snake_case`.
-- Use `models.TextChoices` for model-level choice fields.
-- Use `class MyEnum(str, Enum)` from the standard `enum` module for non-model enums (see `enums.py`).
-
-### ViewSets
-- One file per resource under `src/api/views/`.
-- Re-export from `views/__init__.py` using `from .<module> import *`.
-- Register ViewSets in `src/api/urls.py` via the DRF router.
-- Use `@action(detail=True/False, methods=[...])` for custom endpoints.
-
-### Serializers
-- Define in `src/api/serializers.py`.
-- Use `ModelSerializer` where possible; specify `fields` explicitly (avoid `fields = '__all__'`).
-
-### Type Annotations
-No type hints are used in the current codebase. When adding new code, type hints are required.
-
----
-
-## Error Handling
-
-### Object lookups — always wrap in try/except
-```python
-try:
-    user = Users.objects.get(username=pk)
-except Users.DoesNotExist:
-    return Response(status=status.HTTP_404_NOT_FOUND)
-```
-
-### Serializer validation — use the is_valid pattern
-```python
-serializer = MySerializer(data=request.data)
-if serializer.is_valid():
-    serializer.save()
-    return Response(status=status.HTTP_201_CREATED)
-return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-```
-
-### Manual input validation — return structured error dicts
-```python
-return Response({'error': 'Username is required'}, status=status.HTTP_400_BAD_REQUEST)
-```
-
-### Do not leave unguarded `.objects.get()` calls in views.
-Every `get()` that can fail with `DoesNotExist` must be wrapped.
-
-### ActivityPub send() calls
-Wrap `requests.post()` in try/except to handle network failures gracefully rather than letting them propagate silently.
-
----
-
-## Common Pitfalls to Avoid
-
-- Do **not** leave `print()` debug statements in committed code.
-- Do **not** commit secrets or credentials. `prod_settings.py` and `.env` are gitignored — keep them that way.
-- Do **not** use `fields = '__all__'` in serializers.
-- Do **not** mix tab and space indentation in the same file.
-- Do **not** import with both relative (`..models`) and absolute (`src.api.models`) styles in the same file.
-
----
-
-## Environment Variables
-
-Key variables (see `.env.example`):
-- `ENV` — `production` or unset (dev)
-- `DJANGO_SETTINGS_MODULE` — override settings module
-- `SECRET_KEY` — Django secret key
-- `DATABASE_URL` or individual `DB_*` vars — PostgreSQL connection
-- `NAKAMA_*` — Nakama server connection details
-
----
-
-## ActivityPub Layer (`src/api/ap/`)
-
-- Activity types are defined as `str, Enum` in `ap/types.py`.
-- Each activity (`Follow`, `Accept`, `Reject`) is its own class in `ap/activities/`.
-- Each activity class exposes a `send()` method that performs an HTTP POST.
-- Use relative imports within the `ap/` package (`from ..types import ActivityType`).
+Do not commit `.env`, `.env.prod`, or credentials.
