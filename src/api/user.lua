@@ -7,8 +7,12 @@ local FriendService = require("src.services.friend_service")
 local Nakama = require("src.services.nakama")
 local UserService = require("src.services.user_service")
 local RelationshipSerializer = require("src.serializers.relationship_serializer")
+local ActorSerializer = require("src.serializers.actor_serializer")
 local UserSerializer = require("src.serializers.user_serializer")
 local Http = require("src.services.http")
+local Follow = require("src.services.activitypub.follow")
+local Accept = require("src.services.activitypub.accept")
+local Reject = require("src.services.activitypub.reject")
 
 local user = lapis.Application:extend("user")
 
@@ -94,6 +98,7 @@ local function add_friend()
 		return Http.empty(200)
 	end
 	if outcome == "created" then
+		Follow.fire(extra.requester, extra.target, extra.activity_id)
 		fire(Nakama.plan_invite(extra.requester, extra.target, extra.id))
 		return Http.empty(201)
 	end
@@ -153,6 +158,7 @@ local function accept_friend_request()
 		return Http.empty(200)
 	end
 	if outcome == "accepted" then
+		Accept.fire(extra.related, extra.requester, extra.id, extra.activity_id)
 		fire(Nakama.plan_accept(extra.related, extra.requester, extra.id))
 		return Http.empty(200)
 	end
@@ -185,6 +191,7 @@ local function reject_friend_request()
 		return Http.empty(200)
 	end
 	if outcome == "rejected" then
+		Reject.fire(extra.related, extra.requester, extra.id, extra.activity_id)
 		fire(Nakama.plan_reject(extra.related, extra.requester, extra.id))
 		return Http.empty(200)
 	end
@@ -227,6 +234,25 @@ local function remove_friend()
 	return Http.server_error("remove friend outcome: " .. tostring(outcome))
 end
 
+local function actor(self)
+	local _, auth_err = Access.authenticate()
+	if auth_err then
+		return auth_err
+	end
+	local ok, row = pcall(UserService.find_public, self.params.username)
+	if not ok then
+		return Http.server_error("actor: " .. tostring(row))
+	end
+	if not row then
+		return Http.empty(404)
+	end
+	local document, doc_err = ActorSerializer.person(row)
+	if not document then
+		return Http.server_error("actor document: " .. tostring(doc_err))
+	end
+	return { status = 200, json = document }
+end
+
 -- Fixed paths before /:username, or "me" and "add_friend" are captured as names.
 user:post(prefix_route:add("api", "/users/set_nakama_id/", set_nakama_id))
 user:post(prefix_route:add("api", "/users/add_friend/", add_friend))
@@ -235,5 +261,6 @@ user:post(prefix_route:add("api", "/users/accept_friend_request/", accept_friend
 user:post(prefix_route:add("api", "/users/reject_friend_request/", reject_friend_request))
 user:post(prefix_route:add("api", "/users/remove_friend/", remove_friend))
 user:get(prefix_route:add("api", "/users/me/", me))
+user:get(prefix_route:add("api", "/users/:username/", actor))
 
 return user

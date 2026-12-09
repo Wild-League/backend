@@ -9,6 +9,20 @@ function UserService.find_by_id(id)
 	return rows and rows[1] or nil
 end
 
+function UserService.find_public(username)
+	local db = require("lapis.db")
+	local rows = db.query(
+		[[
+			SELECT username, url, inbox_url, outbox_url, public_key
+			FROM users
+			WHERE username = ?
+			LIMIT 1
+		]],
+		username
+	)
+	return rows and rows[1] or nil
+end
+
 function UserService.find_by_username(username)
 	local db = require("lapis.db")
 	local rows = db.query(

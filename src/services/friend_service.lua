@@ -44,10 +44,12 @@ local function activity_id()
 	return base .. "/activities/" .. id
 end
 
+local USER_COLUMNS = "id, username, nakama_user_id, long_url, inbox_url, private_key"
+
 local function find_user_by_id(id)
 	local db = require("lapis.db")
 	local rows = db.query(
-		"SELECT id, username, nakama_user_id FROM users WHERE id = ? LIMIT 1",
+		"SELECT " .. USER_COLUMNS .. " FROM users WHERE id = ? LIMIT 1",
 		id
 	)
 	return rows and rows[1] or nil
@@ -56,7 +58,7 @@ end
 local function find_user_by_username(username)
 	local db = require("lapis.db")
 	local rows = db.query(
-		"SELECT id, username, nakama_user_id FROM users WHERE username = ? LIMIT 1",
+		"SELECT " .. USER_COLUMNS .. " FROM users WHERE username = ? LIMIT 1",
 		username
 	)
 	return rows and rows[1] or nil
@@ -142,12 +144,13 @@ function FriendService.add(actor_id, actor_username, username)
 	if active_between(actor_id, target.id) then
 		return "exists"
 	end
+	local follow_activity_id = activity_id()
 	local db = require("lapis.db")
 	local rows = db.insert("users_relationship", {
 		user_id_requester = tonumber(actor_id),
 		user_id_related = tonumber(target.id),
 		relationship_type = FRIEND_REQUEST,
-		activity_id = activity_id(),
+		activity_id = follow_activity_id,
 		created_at = today(),
 	}, {
 		returning = { "id" },
@@ -162,6 +165,7 @@ function FriendService.add(actor_id, actor_username, username)
 	end
 	return "created", {
 		id = tonumber(inserted.id),
+		activity_id = follow_activity_id,
 		requester = requester,
 		target = target,
 	}
@@ -205,6 +209,7 @@ function FriendService.accept(actor_id, relationship_id)
 	)
 	return "accepted", {
 		id = tonumber(row.id),
+		activity_id = row.activity_id,
 		requester = require_user(row.user_id_requester, "requester"),
 		related = require_user(row.user_id_related, "related"),
 	}
@@ -229,6 +234,7 @@ function FriendService.reject(actor_id, relationship_id)
 	)
 	return "rejected", {
 		id = tonumber(row.id),
+		activity_id = row.activity_id,
 		requester = require_user(row.user_id_requester, "requester"),
 		related = require_user(row.user_id_related, "related"),
 	}

@@ -7,14 +7,19 @@ RUN apk add --no-cache openssl-dev \
 
 RUN luarocks install lua-resty-jwt 0.2.3-0
 
+RUN luarocks install luaossl 20260910-0 \
+	&& luarocks install luasec 1.3.2-1
+
 COPY app.lua config.lua nginx.conf mime.types ./
 COPY db ./db
+COPY lib ./lib
 COPY src/prefix_routes.lua src/prefix_routes.lua
 COPY src/api/api.lua src/api/api.lua
 COPY src/api/auth.lua src/api/auth.lua
 COPY src/api/user.lua src/api/user.lua
 COPY src/api/card.lua src/api/card.lua
 COPY src/api/deck.lua src/api/deck.lua
+COPY src/api/inbox.lua src/api/inbox.lua
 COPY src/serializers src/serializers
 COPY src/services src/services
 COPY src/well_known src/well_known
