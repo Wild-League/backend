@@ -46,7 +46,7 @@ local function app_config(code_cache)
 		server = "nginx",
 		code_cache = code_cache,
 		num_workers = 1,
-		port = tonumber(env("PORT", "9090")),
+		port = tonumber(env("PORT", "8000")),
 		secret = unquote(os.getenv("SECRET_KEY")),
 		-- dev_settings SIMPLE_JWT: access and refresh each last one day.
 		access_token_lifetime = 86400,

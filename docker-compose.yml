@@ -35,32 +35,31 @@ services:
             - .DS_Store
     build:
       context: .
-      dockerfile: Dockerfile
-    env_file: .env
-    environment:
-      POSTGRES_HOST: postgres
-      API_URL: http://api:8000
-      NAKAMA_URL: http://nakama:7350
-    expose:
-      - "8000"
-    depends_on:
-      postgres:
-        condition: service_healthy
-    restart: "no"
-  lapis:
-    volumes:
-      - .:/app
-    build:
-      context: .
       dockerfile: docker/lapis/Dockerfile
     env_file: .env
     environment:
       POSTGRES_HOST: postgres
       API_URL: http://api:8000
       NAKAMA_URL: http://nakama:7350
-      PORT: "9090"
-    ports:
-      - "9090:9090"
+      PORT: "8000"
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: "no"
+  ops:
+    profiles: ["ops"]
+    volumes:
+      - .:/app
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file: .env
+    environment:
+      POSTGRES_HOST: postgres
+      API_URL: http://api:8000
+      NAKAMA_URL: http://nakama:7350
     depends_on:
       postgres:
         condition: service_healthy

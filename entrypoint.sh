@@ -1,9 +1,11 @@
 #!/bin/sh
+# Django management commands. The public API is the Lapis process.
 set -e
-python manage.py migrate --noinput
-python manage.py ensure_nakama_card_fdw
-if [ "$ENV" = "production" ]; then
-	exec gunicorn --bind 0.0.0.0:8000 --chdir /app src.wsgi:application
+cd /app
+if [ "$#" -eq 0 ]; then
+	echo "Django does not serve HTTP. The public API is Lapis at api:8000." >&2
+	echo "python manage.py seed_default_cards" >&2
+	echo "python manage.py ensure_nakama_card_fdw" >&2
+	exit 1
 fi
-
-exec gunicorn --reload --bind 0.0.0.0:8000 --chdir /app src.wsgi:application
+exec python manage.py "$@"

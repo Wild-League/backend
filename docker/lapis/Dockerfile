@@ -31,6 +31,6 @@ COPY docker/lapis/entrypoint.sh /entrypoint.sh
 RUN chmod +x /entrypoint.sh \
 	&& mkdir -p logs
 
-EXPOSE 9090
+EXPOSE 8000
 
 ENTRYPOINT ["/entrypoint.sh"]

@@ -16,6 +16,5 @@ COPY . .
 
 RUN chmod +x /app/entrypoint.sh
 
-EXPOSE 8000
-
+# Management commands only. The public API is docker/lapis.
 ENTRYPOINT ["sh", "/app/entrypoint.sh"]

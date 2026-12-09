@@ -1,11 +1,11 @@
 # Self-hosting the Wildleague backend
 
-This document describes how to run the Django API and its dependencies on your own machine or server. The supported path is **Docker Compose**, which brings up PostgreSQL, the API, Nakama (realtime), and SeaweedFS (S3-compatible object storage).
+This document describes how to run the API and its dependencies on your own machine or server. The supported path is **Docker Compose**, which brings up PostgreSQL, the Lapis API, Nakama (realtime), and SeaweedFS (S3-compatible object storage). Django stays in the tree for the management commands `seed_default_cards` and `ensure_nakama_card_fdw`.
 
 ## Requirements
 
 - **Docker** and **Docker Compose** (v2 plugin: `docker compose`)
-- For local development without Docker: **Python 3.11**, **PostgreSQL 16**, and dependencies from `requirements.txt`
+- For the management commands outside Docker: **Python 3.11**, **PostgreSQL 16**, and dependencies from `requirements.txt`
 
 Nakama’s published image is `linux/amd64`; on Apple Silicon, Docker will emulate amd64 (see `platform: linux/amd64` in `docker-compose.yml`).
 
@@ -34,7 +34,7 @@ Nakama’s published image is `linux/amd64`; on Apple Silicon, Docker will emula
    docker compose up --build
    ```
 
-   The API entrypoint runs migrations on startup, then starts Gunicorn on port **8000**.
+   The public API is Lapis (OpenResty) inside the `api` service, listening on port **8000**. Edge nginx publishes ports 80 and 443 and proxies to `http://api:8000`. Gunicorn is not started.
 
 4. **Create SeaweedFS S3 credentials**
 
@@ -63,7 +63,7 @@ Nakama’s published image is `linux/amd64`; on Apple Silicon, Docker will emula
 	First, you'll probably need to create the bucket manually `cards`.
 
    ```bash
-   docker compose exec api python manage.py seed_default_cards
+   docker compose run --rm ops seed_default_cards
    ```
 
 		Allow public access to the bucket
@@ -79,7 +79,9 @@ Nakama’s published image is `linux/amd64`; on Apple Silicon, Docker will emula
 
 | Service        | Role                         | Host ports (default)   |
 |----------------|------------------------------|-------------------------|
-| `api`          | Django + Gunicorn            | `8000`                  |
+| `api`          | Lapis on OpenResty           | internal `8000` (edge nginx proxies here) |
+| `nginx`        | Public edge proxy            | `80`, `443`             |
+| `ops`          | Django management commands   | none (profile `ops`)   |
 | `postgres`     | PostgreSQL 16                | `5432`                  |
 | `nakama`       | Game server (realtime)       | `7349`, `7350`, `7351`  |
 | `seaweedfs-s3` | S3 API for object storage    | `8333`                  |
@@ -94,11 +96,11 @@ Game clients and tooling connect to Nakama on the gRPC/HTTP ports above; Lua mod
 - **`DJANGO_SETTINGS_MODULE`** — defaults via `manage.py`: `src.config.dev_settings` unless `ENV=production`, then `src.config.prod_settings`.
 - For self-hosting with **environment-driven** database and SeaweedFS settings, use **`src.config.dev_settings`** and set variables in `.env` (as in `.env.example`). The checked-in `prod_settings` module is tailored to deployed infrastructure; prefer `dev_settings` plus env vars for your own deployment.
 
-`ENV=production` switches the API container to Gunicorn **without** `--reload` (see `entrypoint.sh`).
+`ENV=production` starts Lapis with code caching on (`docker/lapis/entrypoint.sh`). `entrypoint.sh` at the repo root only runs Django management commands, for example `docker compose run --rm ops ensure_nakama_card_fdw`.
 
 ## Reverse proxy and TLS
 
-For a public host, terminate HTTPS at a reverse proxy (Caddy, nginx, Traefik, etc.) and forward to `api:8000`. Update Django-related settings as needed:
+For a public host, terminate HTTPS at the edge nginx service and forward to `api:8000` (Lapis). The checked-in proxy already does this. Update Django-related settings as needed when running the management commands:
 
 - `ALLOWED_HOSTS` / `CSRF_TRUSTED_ORIGINS` / `CORS_ALLOWED_ORIGINS` in `dev_settings.py` (or a forked settings module) for your domain.
 - Ensure `FRONT_URL` matches your frontend origin if you rely on it for redirects or links.

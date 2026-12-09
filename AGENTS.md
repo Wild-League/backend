@@ -6,14 +6,15 @@ This file provides guidance for agentic coding agents working in this repository
 
 ## Stack Overview
 
-- **Language**: Python 3.11
-- **Framework**: Django 5.0.2 + Django REST Framework
+- **Language**: Lua (public API) and Python 3.11 (management commands)
+- **Public API**: Lapis on OpenResty. The Compose `api` service listens on port 8000. Edge nginx proxies to `http://api:8000`.
+- **Ops commands**: Django 5.0.2 management commands `seed_default_cards` and `ensure_nakama_card_fdw` (`docker compose run --rm ops <command>`). Gunicorn is not the public API.
 - **Database**: PostgreSQL 16
-- **Auth**: `djangorestframework-simplejwt`
-- **Protocol layer**: ActivityPub (`src/api/ap/`)
-- **Game server**: Nakama (Lua modules in `realtime/modules/`)
+- **Auth**: HS256 JWTs with the existing `SECRET_KEY` and `user_id` claim
+- **Protocol layer**: ActivityPub
+- **Game server**: Nakama (Lua modules in `modules/`)
 - **File storage**: SeaweedFS
-- **Runtime**: Gunicorn in production; `manage.py runserver` in development
+- **Runtime**: OpenResty
 
 ---
 
@@ -61,17 +62,16 @@ Settings module is selected by the `ENV` environment variable:
 # Install dependencies
 pip install -r requirements.txt
 
-# Apply migrations
-python manage.py migrate
-
-# Run development server
-python manage.py runserver
-
-# Run with Docker (all services)
+# Public API
 docker compose up
 
 # Docker with file-watch hot reload
 docker compose up --watch
+
+# Django management commands (not the HTTP server)
+docker compose run --rm ops migrate --noinput
+docker compose run --rm ops seed_default_cards
+docker compose run --rm ops ensure_nakama_card_fdw
 ```
 
 ---

@@ -69,7 +69,10 @@ cd "$DEPLOY_PATH"
 docker compose up --build -d --scale nginx=0
 
 info "Running database migrations..."
-docker compose exec -T api python manage.py migrate --noinput
+docker compose run --rm --build ops migrate --noinput
+
+info "Importing public.card into the Nakama database..."
+docker compose run --rm ops ensure_nakama_card_fdw
 
 info ""
 info "Setup complete. Services running:"

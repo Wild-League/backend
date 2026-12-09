@@ -38,7 +38,7 @@ jobs:
           ssh -i ~/.ssh/deploy_key \
             -o StrictHostKeyChecking=yes \
             "${{ secrets.DEPLOY_USER }}@${{ secrets.DEPLOY_HOST }}" \
-            "cd ${{ secrets.DEPLOY_PATH }} && docker compose exec -T api python manage.py migrate --noinput"
+            "cd ${{ secrets.DEPLOY_PATH }} && docker compose run --rm --build ops migrate --noinput"
 
       - name: Verify API is healthy
         run: |
