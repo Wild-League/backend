@@ -30,6 +30,15 @@ function UserService.username_exists(username)
 	return rows and rows[1] ~= nil
 end
 
+function UserService.set_nakama_id(user_id, nakama_user_id)
+	local db = require("lapis.db")
+	db.query(
+		"UPDATE users SET nakama_user_id = ? WHERE id = ?",
+		nakama_user_id,
+		user_id
+	)
+end
+
 function UserService.create(fields)
 	local db = require("lapis.db")
 	local ok, rows_or_err = pcall(function()
